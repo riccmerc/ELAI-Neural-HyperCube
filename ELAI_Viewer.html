@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>ELAI Neural Hypercube - v4</title>
+    <script src="data.js"></script> 
+    <style>
+        body { margin: 0; background: #010205; color: white; font-family: 'Inter', sans-serif; overflow: hidden; }
+        #ui-left, #ui-right { position: absolute; top: 20px; background: rgba(5,10,20,0.9); padding: 20px; border-radius: 12px; border: 1px solid #333; backdrop-filter: blur(10px); z-index: 100; }
+        #ui-left { left: 20px; width: 260px; }
+        #ui-right { right: 20px; width: 240px; }
+        
+        #info-panel { 
+            position: absolute; 
+            width: 450px; 
+            background: rgba(0, 10, 25, 0.98); 
+            padding: 25px; 
+            border-radius: 12px; 
+            border: 1px solid #00aaff; 
+            display: none; 
+            z-index: 1000; 
+            box-shadow: 0 0 40px rgba(0,170,255,0.5);
+        }
+
+        h1 { font-size: 16px; margin: 0 0 15px 0; color: #00ffcc; text-transform: uppercase; border-bottom: 1px solid #222; padding-bottom: 10px; }
+        label { display: block; font-size: 11px; color: #777; margin-bottom: 5px; text-transform: uppercase; }
+        select, button { width: 100%; margin-bottom: 15px; padding: 10px; background: #0a0a1a; color: #fff; border: 1px solid #444; border-radius: 6px; cursor: pointer; }
+        
+        .auc-badge { background: #00ffcc; color: black; padding: 4px 10px; border-radius: 4px; font-weight: bold; font-size: 18px; float: right; }
+        
+        #dynamic-legend { margin-top: 10px; max-height: 250px; overflow-y: auto; font-size: 12px; }
+        .legend-item { display: flex; align-items: center; margin-bottom: 6px; }
+        .legend-color { width: 14px; height: 14px; border-radius: 2px; margin-right: 10px; border: 1px solid rgba(255,255,255,0.3); }
+
+        /* Font size +2pt as requested */
+        .meta-label { color: #00aaff; font-weight: bold; font-size: 12px; text-transform: uppercase; margin-top: 10px; display: block; }
+        .meta-val { display: block; margin-bottom: 6px; font-size: 15px; }
+        #info-desc { margin: 8px 0; font-size: 15px; color: #ddd; line-height: 1.5; }
+        #info-goal-desc { margin: 8px 0; font-size: 14px; color: #aaa; font-style: italic; }
+
+        .btn-launch { 
+            background: #00ffcc; color: #000; font-weight: bold; border: none; 
+            padding: 12px 20px; border-radius: 6px; float: right; margin-top: 10px;
+            transition: 0.3s; cursor: pointer;
+        }
+        .btn-launch:hover { background: #fff; box-shadow: 0 0 15px #00ffcc; }
+    </style>
+</head>
+<body>
+
+<div id="ui-left">
+    <h1>Select</h1>
+    <label>Business Role</label><select id="f-role"><option value="">ALL</option></select>
+    <label>Industry</label><select id="f-industry"><option value="">ALL</option></select>
+    <label>Model Type</label><select id="f-model"><option value="">ALL</option></select>
+    <label>Business Goal</label><select id="f-goal"><option value="">ALL</option></select>
+    <button onclick="resetView()" style="background:#300; border-color:#600;">RESET</button>
+</div>
+
+<div id="ui-right">
+    <h1>Color Mapping</h1>
+    <select id="color-mode">
+        <option value="rainbow">Rainbow (Default)</option>
+        <option value="role">Business Role</option>
+        <option value="industry">Industry</option>
+        <option value="model">Model Type</option>
+        <option value="goal">Business Goal</option>
+        <option value="performance">Performance (AUC)</option>
+    </select>
+    <div id="dynamic-legend"></div>
+</div>
+
+<div id="info-panel">
+    <div class="auc-badge" id="info-auc"></div>
+    <h2 id="info-title" style="margin:0; color:#00ffcc; font-size:24px;"></h2>
+    
+    <span class="meta-label">Business Role</span>
+    <span class="meta-val" id="info-role"></span>
+
+    <span class="meta-label">Industry</span>
+    <span class="meta-val" id="info-industry"></span>
+
+    <span class="meta-label">Type of Model</span>
+    <span class="meta-val" id="info-model"></span>
+
+    <span class="meta-label">Business Case Description</span>
+    <p id="info-desc"></p>
+
+    <span class="meta-label">Business Goal Description</span>
+    <p id="info-goal-desc"></p>
+
+    <button class="btn-launch">LAUNCH PREDICTION</button>
+</div>
+
+<script type="importmap"> { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js", "orbit": "https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js" } } </script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tween.js/20.0.0/tween.umd.js"></script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'orbit';
+
+let isPaused = false;
+let selectedObject = null;
+let calloutLine;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 5000);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+const group = new THREE.Group();
+scene.add(group);
+const cubes = [];
+
+// --- INIT CALLOUT LINE ---
+const lineMat = new THREE.LineBasicMaterial({ color: 0x00aaff, transparent: true, opacity: 0.8 });
+const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+calloutLine = new THREE.Line(lineGeo, lineMat);
+calloutLine.visible = false;
+scene.add(calloutLine);
+
+function createTextTexture(text) {
+    const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#0a0a0a'; ctx.fillRect(0,0,256,256);
+    ctx.strokeStyle = '#00ffcc'; ctx.lineWidth = 15; ctx.strokeRect(10,10,236,236);
+    ctx.fillStyle = '#00ffcc'; ctx.font = 'bold 42px Arial'; ctx.textAlign = 'center';
+    ctx.fillText(text, 128, 145);
+    return new THREE.CanvasTexture(canvas);
+}
+
+function init() {
+    if (typeof ELAI_DATA === 'undefined') return;
+    const occupancy = {};
+    ELAI_DATA.forEach(d => {
+        const tex = createTextTexture(d.plate);
+        const materials = Array(6).fill(new THREE.MeshPhongMaterial({ map: tex, transparent: true, opacity: 0.9 }));
+        const cube = new THREE.Mesh(new THREE.BoxGeometry(16, 16, 16), materials);
+
+        const coordKey = `${d.x}_${d.y}_${d.z}`;
+        if (!occupancy[coordKey]) occupancy[coordKey] = 0;
+        const count = occupancy[coordKey]++;
+        
+        const spread = 26; 
+        const offsetX = (count % 3) * spread - spread;
+        const offsetY = (Math.floor(count / 9)) * spread; 
+        const offsetZ = (Math.floor(count / 3) % 3) * spread - spread;
+
+        d.finalX = d.x + offsetX;
+        d.finalY = d.y + offsetY;
+        d.finalZ = d.z + offsetZ;
+
+        cube.position.set(d.finalX, d.finalY, d.finalZ);
+        cube.userData = d;
+        group.add(cube);
+        cubes.push(cube);
+    });
+    populateFilters();
+    updateColors();
+}
+
+const aucSteps = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95];
+const aucColors = [0x001133, 0x002266, 0x003399, 0x0044cc, 0x0055ff, 0x3377ff, 0x6699ff, 0x99bbff, 0xbbeeff, 0x00ffff];
+
+function getPerformanceColor(auc) {
+    for(let i=0; i<aucSteps.length; i++) if(auc <= aucSteps[i]) return aucColors[i];
+    return aucColors[9];
+}
+
+function updateColors() {
+    const mode = document.getElementById('color-mode').value;
+    const legendDiv = document.getElementById('dynamic-legend');
+    legendDiv.innerHTML = '';
+    const uniqueValues = new Map();
+
+    // Gestione specifica per Performance (AUC) con ordine forzato
+    if(mode === 'performance') {
+        const labels = [];
+        aucSteps.forEach((step, i) => {
+            const label = i === 0 ? "AUC < 0.50" : `AUC ${aucSteps[i-1].toFixed(2)} - ${step.toFixed(2)}`;
+            const colorHex = '#' + new THREE.Color(aucColors[i]).getHexString();
+            labels.push({ label, colorHex });
+        });
+        labels.push({ label: "AUC > 0.95", colorHex: "#00ffff" });
+
+        // Creazione legenda ordinata
+        labels.forEach(item => {
+            const div = document.createElement('div');
+            div.className = 'legend-item';
+            div.innerHTML = `<div class="legend-color" style="background:${item.colorHex}"></div><span>${item.label}</span>`;
+            legendDiv.appendChild(div);
+        });
+    }
+
+    cubes.forEach(c => {
+        const d = c.userData;
+        let col = new THREE.Color();
+        if (mode === 'rainbow') {
+            col.setHSL((c.position.y + 250) / 500, 0.7, 0.5);
+        } else if (mode === 'performance') {
+            col.set(getPerformanceColor(d.auc));
+        } else {
+            let str = d[mode], hash = 0;
+            for (let i = 0; i < str.length; i++) hash = str.charCodeAt(i) + ((hash << 5) - hash);
+            col.setHSL(Math.abs(hash % 360) / 360, 0.7, 0.5);
+            uniqueValues.set(str, '#' + col.getHexString());
+        }
+        c.material.forEach(m => { m.color.copy(col); m.emissive.copy(col); m.emissiveIntensity = 0.2; });
+    });
+
+    // Costruzione legenda per le altre categorie (Role, Industry, etc.)
+    if (mode !== 'rainbow' && mode !== 'performance') {
+        Array.from(uniqueValues.keys()).sort().forEach(key => {
+            const item = document.createElement('div');
+            item.className = 'legend-item';
+            item.innerHTML = `<div class="legend-color" style="background:${uniqueValues.get(key)}"></div><span>${key}</span>`;
+            legendDiv.appendChild(item);
+        });
+    }
+}
+
+function updateFilters() {
+    const r = document.getElementById('f-role').value, i = document.getElementById('f-industry').value, 
+          g = document.getElementById('f-goal').value, m = document.getElementById('f-model').value;
+    
+    // Reset Callout on filter change
+    calloutLine.visible = false;
+    document.getElementById('info-panel').style.display = 'none';
+    isPaused = false; selectedObject = null;
+
+    cubes.forEach(c => {
+        const d = c.userData;
+        const match = (!r || d.role === r) && (!i || d.industry === i) && (!g || d.goal === g) && (!m || d.model === m);
+        new TWEEN.Tween(c.scale).to(match ? {x:1,y:1,z:1} : {x:0,y:0,z:0}, 500).start();
+        new TWEEN.Tween(c.position).to({x: (g && d.goal === g) ? d.finalX*0.3 : d.finalX, y: (g && d.goal === g) ? d.finalY*0.3 : d.finalY, z: (g && d.goal === g) ? d.finalZ*0.3 : d.finalZ}, 800).start();
+    });
+}
+
+function populateFilters() {
+    const f = { 'f-role':'role', 'f-industry':'industry', 'f-model':'model', 'f-goal':'goal' };
+    Object.keys(f).forEach(id => {
+        const sel = document.getElementById(id);
+        sel.innerHTML = '<option value="">ALL</option>';
+        [...new Set(ELAI_DATA.map(d => d[f[id]]))].sort().forEach(v => {
+            const o = document.createElement('option'); o.value = o.innerText = v; sel.appendChild(o);
+        });
+        sel.addEventListener('change', updateFilters);
+    });
+}
+
+window.resetView = () => {
+    document.querySelectorAll('select').forEach(s => s.selectedIndex = 0);
+    isPaused = false; selectedObject = null; calloutLine.visible = false;
+    updateFilters(); updateColors();
+    document.getElementById('info-panel').style.display = 'none';
+    new TWEEN.Tween(camera.position).to({x:400, y:300, z:600}, 1000).start();
+    new TWEEN.Tween(controls.target).to({x:0, y:0, z:0}, 1000).start();
+};
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+const light = new THREE.PointLight(0xffffff, 1); light.position.set(500,500,500); scene.add(light);
+
+function animate(t) {
+    requestAnimationFrame(animate); 
+    TWEEN.update(t);
+    if(!isPaused) group.rotation.y += 0.0004; 
+    
+    if (selectedObject && isPaused) {
+        updateCallout();
+    }
+
+    controls.update(); 
+    renderer.render(scene, camera);
+}
+
+function updateCallout() {
+    const cubeVec = new THREE.Vector3();
+    selectedObject.getWorldPosition(cubeVec);
+    
+    // Project to screen
+    const screenVec = cubeVec.clone().project(camera);
+    const x = (screenVec.x * .5 + .5) * window.innerWidth;
+    const y = (screenVec.y * -.5 + .5) * window.innerHeight;
+
+    const panel = document.getElementById('info-panel');
+    panel.style.display = 'block';
+    
+    // Position panel relative to cube
+    const panelX = x + 60;
+    const panelY = y - 150;
+    panel.style.left = panelX + 'px';
+    panel.style.top = panelY + 'px';
+
+    // Update 3D Line geometry to look like a callout
+    // We update the second point of the line to a position in 3D that corresponds to the panel edge
+    const panelVec = new THREE.Vector3(
+        ((panelX) / window.innerWidth) * 2 - 1,
+        -((panelY + 100) / window.innerHeight) * 2 + 1,
+        0.5
+    ).unproject(camera);
+
+    calloutLine.geometry.setFromPoints([cubeVec, panelVec]);
+    calloutLine.visible = true;
+}
+
+const raycaster = new THREE.Raycaster(), mouse = new THREE.Vector2();
+window.addEventListener('click', (e) => {
+    if (e.target.closest('#ui-left') || e.target.closest('#ui-right') || e.target.closest('#info-panel')) return;
+    
+    mouse.x = (e.clientX/window.innerWidth)*2-1; 
+    mouse.y = -(e.clientY/window.innerHeight)*2+1;
+    raycaster.setFromCamera(mouse, camera);
+    
+    const hits = raycaster.intersectObjects(cubes);
+    if(hits.length > 0) {
+        isPaused = true;
+        selectedObject = hits[0].object;
+        const d = selectedObject.userData;
+        
+        document.getElementById('info-title').innerText = d.name;
+        document.getElementById('info-auc').innerText = "AUC: " + d.auc;
+        document.getElementById('info-role').innerText = d.role;
+        document.getElementById('info-industry').innerText = d.industry;
+        document.getElementById('info-model').innerText = d.model;
+        document.getElementById('info-desc').innerText = d.desc;
+        document.getElementById('info-goal-desc').innerText = d.goal_desc;
+        
+        new TWEEN.Tween(controls.target).to({x:selectedObject.position.x, y:selectedObject.position.y, z:selectedObject.position.z}, 600).start();
+    } else {
+        isPaused = false; selectedObject = null; calloutLine.visible = false;
+        document.getElementById('info-panel').style.display = 'none';
+    }
+});
+
+camera.position.set(400, 300, 600);
+document.getElementById('color-mode').addEventListener('change', updateColors);
+init(); animate();
+</script>
+</body>
+</html>
